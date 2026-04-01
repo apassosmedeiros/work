@@ -3,17 +3,14 @@ import io
 import re
 from pathlib import Path
 
+import pandas as pd
 import pdfplumber
 import streamlit as st
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
 from openpyxl.chart import BarChart, PieChart, Reference
 
-st.set_page_config(
-    page_title="Auditoria de Benefícios Online",
-    page_icon="📊",
-    layout="wide"
-)
+st.set_page_config(page_title="Auditoria de Benefícios Online", page_icon="📊", layout="wide")
 
 def br_to_float(valor: str) -> float:
     return float(valor.replace(".", "").replace(",", "."))
@@ -129,24 +126,6 @@ def gerar_excel_nivel2(dados):
         ws.cell(row=row, column=col_idx["Status"]).alignment = Alignment(horizontal="center")
         ws.cell(row=row, column=col_idx["Classificação"]).alignment = Alignment(horizontal="center")
 
-        status_cell = ws.cell(row=row, column=col_idx["Status"])
-        class_cell = ws.cell(row=row, column=col_idx["Classificação"])
-        if status_cell.value == "OK":
-            status_cell.fill = green_fill
-        elif status_cell.value == "Divergente":
-            status_cell.fill = red_fill
-        else:
-            status_cell.fill = yellow_fill
-
-        if class_cell.value == "Sem desvio":
-            class_cell.fill = green_fill
-        elif class_cell.value == "Leve":
-            class_cell.fill = yellow_fill
-        elif class_cell.value == "Moderada":
-            class_cell.fill = orange_fill
-        elif class_cell.value == "Crítica":
-            class_cell.fill = red_fill
-
     for col, width in {
         "A": 10, "B": 16, "C": 18, "D": 38, "E": 24, "F": 20,
         "G": 24, "H": 18, "I": 14, "J": 14, "K": 14, "L": 16
@@ -168,16 +147,6 @@ def gerar_excel_nivel2(dados):
     for row in divergentes:
         ws_div.append([row.get(h) for h in headers])
 
-    for row in range(2, ws_div.max_row + 1):
-        for col in [5, 6, 7, 8, 9, 10]:
-            ws_div.cell(row=row, column=col).number_format = '#,##0.00'
-
-    for col, width in {
-        "A": 10, "B": 16, "C": 18, "D": 38, "E": 24, "F": 20,
-        "G": 24, "H": 18, "I": 14, "J": 14, "K": 14, "L": 16
-    }.items():
-        ws_div.column_dimensions[col].width = width
-
     ws_top = wb.create_sheet("Top Divergências")
     top_headers = ["Ranking", "Matrícula", "CPF", "Nome do colaborador", "Diferença", "Classificação"]
     ws_top.append(top_headers)
@@ -188,9 +157,6 @@ def gerar_excel_nivel2(dados):
 
     for idx, row in enumerate(divergentes[:10], start=1):
         ws_top.append([idx, row["Matrícula"], row["CPF"], row["Nome do colaborador"], row["Diferença"], row["Classificação"]])
-
-    for row in range(2, ws_top.max_row + 1):
-        ws_top.cell(row=row, column=5).number_format = '#,##0.00'
 
     ws_dash = wb.create_sheet("Dashboard")
     wb._sheets.remove(ws_dash)
@@ -231,10 +197,6 @@ def gerar_excel_nivel2(dados):
         ws_dash[b] = value
         ws_dash[b].fill = fill
         ws_dash[b].alignment = Alignment(horizontal="center")
-        if "%" in label:
-            ws_dash[b].number_format = "0.0%"
-        else:
-            ws_dash[b].number_format = '#,##0.00'
 
     ws_dash["F2"] = "Distribuição por classificação"
     ws_dash["F3"] = "Leve"; ws_dash["G3"] = light_count
@@ -245,9 +207,6 @@ def gerar_excel_nivel2(dados):
     ws_dash["F9"] = "OK"; ws_dash["G9"] = ok_count
     ws_dash["F10"] = "Divergente"; ws_dash["G10"] = div_count
     ws_dash["F11"] = "Sem dados"; ws_dash["G11"] = sem_dados
-    for cell in ["F8", "G8"]:
-        ws_dash[cell].font = white_font
-        ws_dash[cell].fill = teal_fill
 
     bar = BarChart()
     bar.title = "Colaboradores por status"
@@ -255,8 +214,6 @@ def gerar_excel_nivel2(dados):
     cats = Reference(ws_dash, min_col=6, min_row=9, max_row=11)
     bar.add_data(data, titles_from_data=True)
     bar.set_categories(cats)
-    bar.height = 7
-    bar.width = 12
     ws_dash.add_chart(bar, "A13")
 
     pie = PieChart()
@@ -265,21 +222,7 @@ def gerar_excel_nivel2(dados):
     cats2 = Reference(ws_dash, min_col=6, min_row=3, max_row=5)
     pie.add_data(data2, titles_from_data=False)
     pie.set_categories(cats2)
-    pie.height = 7
-    pie.width = 10
     ws_dash.add_chart(pie, "N13")
-
-    ws_dash["J2"] = "Top 5 maiores divergências"
-    for idx, h in enumerate(["Nome", "Diferença", "Classificação"], start=10):
-        c = ws_dash.cell(row=3, column=idx, value=h)
-        c.fill = teal_fill
-        c.font = white_font
-
-    for i, row in enumerate(divergentes[:5], start=4):
-        ws_dash[f"J{i}"] = row["Nome do colaborador"]
-        ws_dash[f"K{i}"] = row["Diferença"]
-        ws_dash[f"L{i}"] = row["Classificação"]
-        ws_dash[f"K{i}"].number_format = '#,##0.00'
 
     output = io.BytesIO()
     wb.save(output)
@@ -287,41 +230,49 @@ def gerar_excel_nivel2(dados):
     return output.getvalue()
 
 st.title("📊 Auditoria de Benefícios Online")
-st.caption("Envie o PDF e baixe o Excel no mesmo formato do relatório aprovado.")
+st.caption("Versão estável para publicação no Streamlit Cloud.")
 
 with st.sidebar:
-    st.header("Regra da análise")
-    st.write("Comparação simples:")
+    st.header("Regras da análise")
+    st.write("A comparação considera apenas:")
     st.write("- Assistência médica SulAmérica T")
     st.write("- Copartic SulAmérica")
     st.write("- Assist odonto SulAmérica T")
-    st.write("- versus Titular")
+    st.write("- Linha Titular")
 
 arquivo = st.file_uploader("Selecione o PDF", type=["pdf"])
 
-if arquivo:
-    with st.spinner("Processando arquivo..."):
-        dados = extrair_dados_pdf(arquivo.read())
+if arquivo is not None:
+    if st.button("Processar arquivo", type="primary", use_container_width=True):
+        with st.spinner("Processando arquivo..."):
+            dados = extrair_dados_pdf(arquivo.read())
+            df = pd.DataFrame(dados)
+            st.session_state["dados"] = dados
+            st.session_state["df"] = df
 
-    total = len(dados)
-    divergentes = sum(1 for r in dados if r["Status"] == "Divergente")
-    ok = sum(1 for r in dados if r["Status"] == "OK")
+if "df" in st.session_state and "dados" in st.session_state:
+    df = st.session_state["df"]
+    dados = st.session_state["dados"]
+
+    total = len(df)
+    divergentes = int((df["Status"] == "Divergente").sum()) if "Status" in df.columns else 0
+    ok = int((df["Status"] == "OK").sum()) if "Status" in df.columns else 0
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Total", total)
     c2.metric("OK", ok)
     c3.metric("Divergentes", divergentes)
 
-    st.subheader("Prévia")
-    st.dataframe(dados[:50], use_container_width=True)
+    st.subheader("Prévia da análise")
+    st.dataframe(df.head(50), use_container_width=True, hide_index=True)
 
     excel_bytes = gerar_excel_nivel2(dados)
     st.download_button(
         "Baixar relatório Excel",
         data=excel_bytes,
-        file_name=f"auditoria_beneficios_{Path(arquivo.name).stem}.xlsx",
+        file_name="auditoria_beneficios.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         use_container_width=True,
     )
 else:
-    st.info("Envie um PDF para começar.")
+    st.info("Envie um PDF e clique em Processar arquivo.")
