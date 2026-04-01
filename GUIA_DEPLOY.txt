@@ -1,0 +1,17 @@
+
+PUBLICAÇÃO RÁPIDA
+
+1. Criar conta no GitHub
+2. Criar repositório
+3. Subir os arquivos:
+   - app.py
+   - requirements.txt
+   - .streamlit/config.toml
+4. Entrar no Streamlit Cloud
+5. Conectar ao GitHub
+6. Escolher o repositório
+7. Selecionar app.py
+8. Publicar
+
+Resultado:
+Você terá um link público para outras pessoas enviarem PDFs e baixarem o Excel.
