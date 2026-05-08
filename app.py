@@ -15,214 +15,257 @@ st.set_page_config(page_title="Auditoria de Benefícios Online", page_icon="📊
 def br_to_float(valor: str) -> float:
     return float(valor.replace(".", "").replace(",", "."))
 
-def extrair_dados_pdf(pdf_bytes: bytes):
+def valor(regex, text):
+    m = regex.search(text)
+    return br_to_float(m.group(1)) if m else 0.0
+
+def dependentes_do_texto(text):
+    padrao = re.compile(r"(\d{3}\.\d{3}\.\d{3}-\d{2})\s+(.+?)\s+Nasc:\s+(\d{2}/\d{2}/\d{4})\s+([\d\.,]+)")
+    deps = []
+    for m in padrao.finditer(text):
+        deps.append({
+            "CPF dependente": m.group(1).strip(),
+            "Nome dependente": m.group(2).strip(),
+            "Nascimento": m.group(3).strip(),
+            "Valor informado dependente": br_to_float(m.group(4)),
+        })
+    return deps
+
+def classificar(diff, status):
+    if status != "Divergente":
+        return "Sem desvio"
+    if abs(diff) <= 50:
+        return "Leve"
+    if abs(diff) <= 200:
+        return "Moderada"
+    return "Crítica"
+
+def extrair_dados_pdf(pdf_bytes):
     reg_nome = re.compile(r"Beneficiário:\s*(.+)")
     reg_cpf = re.compile(r"CPF:\s*(\d{3}\.\d{3}\.\d{3}-\d{2})")
     reg_matricula = re.compile(r"Cadastro:\s*(\d+)")
-    reg_medica_t = re.compile(r"ASSIT MEDICA SULAMERICA T\s+([\d\.,]+)")
-    reg_copart = re.compile(r"COPARTIC SULAMERICA\s+([\d\.,]+)")
-    reg_odonto_t = re.compile(r"ASSIT ODONTO SULAMERICA T\s+([\d\.,]+)")
+
+    reg_med_t = re.compile(r"ASSIT MEDICA SULAMERICA T\s+([\d\.,]+)")
+    reg_cop = re.compile(r"COPARTIC SULAMERICA\s+([\d\.,]+)")
+    reg_odon_t_sub = re.compile(r"ASS ODONTO T MES SUBSEQ\s+([\d\.,]+)")
+    reg_odon_t = re.compile(r"ASSIT ODONTO SULAMERICA T\s+([\d\.,]+)")
     reg_titular = re.compile(r"Titular\s+([\d\.,]+)")
 
-    dados = []
+    reg_med_d = re.compile(r"ASSIT MEDICA SULAMERICA D\s+([\d\.,]+)")
+    reg_odon_d_sub = re.compile(r"ASS ODONTO D MES SUBSEQ\s+([\d\.,]+)")
+    reg_odon_d = re.compile(r"ASSIT ODONTO SULAMERICA D\s+([\d\.,]+)")
+
+    titular, dependentes, resumo_dep = [], [], []
+
     with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-        for pagina_num, page in enumerate(pdf.pages, start=1):
+        for pagina, page in enumerate(pdf.pages, start=1):
             text = page.extract_text() or ""
             if not text.strip():
                 continue
 
-            nome_match = reg_nome.search(text)
-            cpf_match = reg_cpf.search(text)
-            matricula_match = reg_matricula.search(text)
-            medica_match = reg_medica_t.search(text)
-            copart_match = reg_copart.search(text)
-            odonto_match = reg_odonto_t.search(text)
-            titular_match = reg_titular.search(text)
+            nome = reg_nome.search(text).group(1).strip() if reg_nome.search(text) else ""
+            cpf = reg_cpf.search(text).group(1).strip() if reg_cpf.search(text) else ""
+            matricula = reg_matricula.search(text).group(1).strip() if reg_matricula.search(text) else ""
 
-            nome = nome_match.group(1).strip() if nome_match else ""
-            cpf = cpf_match.group(1).strip() if cpf_match else ""
-            matricula = matricula_match.group(1).strip() if matricula_match else ""
+            med_t = valor(reg_med_t, text)
+            cop = valor(reg_cop, text)
+            odon_t_sub = valor(reg_odon_t_sub, text)
+            odon_t = valor(reg_odon_t, text)
+            total_titular = med_t + cop + odon_t_sub + odon_t
 
-            assist_medica_t = br_to_float(medica_match.group(1)) if medica_match else 0.0
-            copartic = br_to_float(copart_match.group(1)) if copart_match else 0.0
-            assist_odonto_t = br_to_float(odonto_match.group(1)) if odonto_match else 0.0
-            titular = br_to_float(titular_match.group(1)) if titular_match else None
+            m_tit = reg_titular.search(text)
+            vlr_titular = br_to_float(m_tit.group(1)) if m_tit else None
 
-            soma = assist_medica_t + copartic + assist_odonto_t
-
-            if titular is None:
-                diferenca = None
-                status = "Sem titular"
-                classificacao = "Sem desvio"
+            if vlr_titular is None:
+                diff_t = None
+                status_t = "Sem titular"
             else:
-                diferenca = round(soma - titular, 2)
-                status = "OK" if abs(diferenca) < 0.01 else "Divergente"
-                if status != "Divergente":
-                    classificacao = "Sem desvio"
-                elif abs(diferenca) <= 50:
-                    classificacao = "Leve"
-                elif abs(diferenca) <= 200:
-                    classificacao = "Moderada"
-                else:
-                    classificacao = "Crítica"
+                diff_t = round(total_titular - vlr_titular, 2)
+                status_t = "OK" if abs(diff_t) < 0.01 else "Divergente"
 
-            dados.append({
-                "Página": pagina_num,
+            titular.append({
+                "Página": pagina,
                 "Matrícula": matricula,
                 "CPF": cpf,
                 "Nome do colaborador": nome,
-                "Assistência médica SulAmérica T": assist_medica_t,
-                "Copartic SulAmérica": copartic,
-                "Assist odonto SulAmérica T": assist_odonto_t,
-                "Soma benefícios": soma,
-                "Titular": titular,
-                "Diferença": diferenca,
-                "Status": status,
-                "Classificação": classificacao,
+                "Assistência médica SulAmérica T": med_t,
+                "Copartic SulAmérica": cop,
+                "Odonto T mês subseq.": odon_t_sub,
+                "Assist odonto SulAmérica T": odon_t,
+                "Total eventos titular": total_titular,
+                "Titular": vlr_titular,
+                "Diferença titular": diff_t,
+                "Status titular": status_t,
+                "Classificação titular": classificar(diff_t or 0, status_t),
             })
-    return dados
 
-def gerar_excel_nivel2(dados):
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Análise"
+            med_d = valor(reg_med_d, text)
+            odon_d_sub = valor(reg_odon_d_sub, text)
+            odon_d = valor(reg_odon_d, text)
+            total_d_eventos = med_d + odon_d_sub + odon_d
 
-    dark_fill = PatternFill("solid", fgColor="1F4E78")
-    teal_fill = PatternFill("solid", fgColor="0F766E")
-    green_fill = PatternFill("solid", fgColor="C6E0B4")
-    red_fill = PatternFill("solid", fgColor="F4CCCC")
-    yellow_fill = PatternFill("solid", fgColor="FFF2CC")
-    orange_fill = PatternFill("solid", fgColor="FCE5CD")
-    blue_fill = PatternFill("solid", fgColor="DDEBF7")
-    white_font = Font(color="FFFFFF", bold=True)
-    bold_font = Font(bold=True)
-    thin = Side(style="thin", color="D9D9D9")
-    border_bottom = Border(bottom=thin)
+            deps = dependentes_do_texto(text)
+            total_d_informado = sum(d["Valor informado dependente"] for d in deps)
+            if deps or total_d_eventos:
+                diff_d = round(total_d_eventos - total_d_informado, 2)
+                status_d = "OK" if abs(diff_d) < 0.01 else "Divergente"
+            else:
+                diff_d = None
+                status_d = "Sem dependentes"
 
-    headers = [
-        "Página", "Matrícula", "CPF", "Nome do colaborador",
-        "Assistência médica SulAmérica T", "Copartic SulAmérica",
-        "Assist odonto SulAmérica T", "Soma benefícios", "Titular",
-        "Diferença", "Status", "Classificação"
-    ]
-    ws.append(headers)
+            resumo_dep.append({
+                "Página": pagina,
+                "Matrícula": matricula,
+                "CPF titular": cpf,
+                "Nome do titular": nome,
+                "Assistência médica SulAmérica D": med_d,
+                "Odonto D mês subseq.": odon_d_sub,
+                "Assist odonto SulAmérica D": odon_d,
+                "Total eventos dependentes": total_d_eventos,
+                "Total informado dependentes": total_d_informado,
+                "Diferença dependentes": diff_d,
+                "Status dependentes": status_d,
+                "Qtd dependentes": len(deps),
+            })
 
-    for row in dados:
-        ws.append([row.get(h) for h in headers])
+            for dep in deps:
+                dependentes.append({
+                    "Página": pagina,
+                    "Matrícula titular": matricula,
+                    "CPF titular": cpf,
+                    "Nome do titular": nome,
+                    "CPF dependente": dep["CPF dependente"],
+                    "Nome dependente": dep["Nome dependente"],
+                    "Nascimento": dep["Nascimento"],
+                    "Valor informado dependente": dep["Valor informado dependente"],
+                    "Total eventos dependentes do titular": total_d_eventos,
+                    "Total informado dependentes do titular": total_d_informado,
+                    "Diferença total dependentes": diff_d,
+                    "Status dependentes": status_d,
+                })
 
+    return titular, dependentes, resumo_dep
+
+def style_header(ws, fill):
+    font = Font(color="FFFFFF", bold=True)
+    border = Border(bottom=Side(style="thin", color="D9D9D9"))
     for c in ws[1]:
-        c.fill = dark_fill
-        c.font = white_font
+        c.fill = fill
+        c.font = font
         c.alignment = Alignment(horizontal="center")
-        c.border = border_bottom
+        c.border = border
 
-    col_idx = {h: i + 1 for i, h in enumerate(headers)}
-    for row in range(2, ws.max_row + 1):
-        for nome_col in [
-            "Assistência médica SulAmérica T", "Copartic SulAmérica",
-            "Assist odonto SulAmérica T", "Soma benefícios", "Titular", "Diferença"
-        ]:
-            ws.cell(row=row, column=col_idx[nome_col]).number_format = '#,##0.00'
-        ws.cell(row=row, column=col_idx["Status"]).alignment = Alignment(horizontal="center")
-        ws.cell(row=row, column=col_idx["Classificação"]).alignment = Alignment(horizontal="center")
+def add_sheet(wb, name, rows, fill_color="1F4E78"):
+    ws = wb.create_sheet(name)
+    headers = list(rows[0].keys()) if rows else []
+    if headers:
+        ws.append(headers)
+        for r in rows:
+            ws.append([r.get(h) for h in headers])
+        style_header(ws, PatternFill("solid", fgColor=fill_color))
+        for col in range(1, ws.max_column + 1):
+            ws.column_dimensions[chr(64+col) if col <= 26 else "A"].width = 18
+        for row in ws.iter_rows(min_row=2):
+            for cell in row:
+                if isinstance(cell.value, float):
+                    cell.number_format = '#,##0.00'
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+    return ws
 
-    for col, width in {
-        "A": 10, "B": 16, "C": 18, "D": 38, "E": 24, "F": 20,
-        "G": 24, "H": 18, "I": 14, "J": 14, "K": 14, "L": 16
-    }.items():
-        ws.column_dimensions[col].width = width
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = ws.dimensions
+def gerar_excel(titular, dependentes, resumo_dep):
+    wb = Workbook()
+    wb.remove(wb.active)
 
-    ws_div = wb.create_sheet("Divergências")
-    ws_div.append(headers)
-    for c in ws_div[1]:
-        c.fill = dark_fill
-        c.font = white_font
-        c.alignment = Alignment(horizontal="center")
-        c.border = border_bottom
+    dark = "1F4E78"
+    teal = "0F766E"
+    green = PatternFill("solid", fgColor="C6E0B4")
+    red = PatternFill("solid", fgColor="F4CCCC")
+    yellow = PatternFill("solid", fgColor="FFF2CC")
+    blue = PatternFill("solid", fgColor="DDEBF7")
+    white_font = Font(color="FFFFFF", bold=True)
+    bold = Font(bold=True)
 
-    divergentes = [r for r in dados if r["Status"] == "Divergente"]
-    divergentes = sorted(divergentes, key=lambda x: abs(x["Diferença"] or 0), reverse=True)
-    for row in divergentes:
-        ws_div.append([row.get(h) for h in headers])
+    ws_t = add_sheet(wb, "Análise Titular", titular, dark)
+    ws_div_t = add_sheet(wb, "Divergências Titular", sorted([r for r in titular if r["Status titular"]=="Divergente"], key=lambda x: abs(x["Diferença titular"] or 0), reverse=True), dark)
+    ws_dep = add_sheet(wb, "Dependentes", dependentes, teal)
+    ws_res = add_sheet(wb, "Resumo Dependentes", resumo_dep, teal)
 
-    ws_top = wb.create_sheet("Top Divergências")
-    top_headers = ["Ranking", "Matrícula", "CPF", "Nome do colaborador", "Diferença", "Classificação"]
-    ws_top.append(top_headers)
-    for c in ws_top[1]:
-        c.fill = teal_fill
-        c.font = white_font
-        c.alignment = Alignment(horizontal="center")
+    top = []
+    for r in titular:
+        if r["Status titular"] == "Divergente":
+            top.append({"Tipo":"Titular","Matrícula":r["Matrícula"],"CPF":r["CPF"],"Nome":r["Nome do colaborador"],"Diferença":r["Diferença titular"],"Status":r["Classificação titular"]})
+    for r in resumo_dep:
+        if r["Status dependentes"] == "Divergente":
+            top.append({"Tipo":"Dependentes","Matrícula":r["Matrícula"],"CPF":r["CPF titular"],"Nome":r["Nome do titular"],"Diferença":r["Diferença dependentes"],"Status":r["Status dependentes"]})
+    top = sorted(top, key=lambda x: abs(x["Diferença"] or 0), reverse=True)[:10]
+    for i, r in enumerate(top, start=1):
+        r["Ranking"] = i
+    top = [{"Ranking":r["Ranking"], **{k:v for k,v in r.items() if k!="Ranking"}} for r in top]
+    add_sheet(wb, "Top Divergências", top, teal)
 
-    for idx, row in enumerate(divergentes[:10], start=1):
-        ws_top.append([idx, row["Matrícula"], row["CPF"], row["Nome do colaborador"], row["Diferença"], row["Classificação"]])
+    ws = wb.create_sheet("Dashboard", 0)
+    ws["A1"] = "Dashboard de Auditoria de Benefícios"
+    ws["A1"].font = Font(bold=True, color="FFFFFF", size=14)
+    ws["A1"].fill = PatternFill("solid", fgColor=dark)
+    ws.merge_cells("A1:D1")
 
-    ws_dash = wb.create_sheet("Dashboard")
-    wb._sheets.remove(ws_dash)
-    wb._sheets.insert(0, ws_dash)
-
-    total = len(dados)
-    ok_count = sum(1 for r in dados if r["Status"] == "OK")
-    div_count = sum(1 for r in dados if r["Status"] == "Divergente")
-    sum_diff_abs = sum(abs(r["Diferença"] or 0) for r in dados if r["Diferença"] is not None)
-    ticket_medio = sum_diff_abs / div_count if div_count else 0
-    light_count = sum(1 for r in dados if r["Classificação"] == "Leve")
-    moderate_count = sum(1 for r in dados if r["Classificação"] == "Moderada")
-    critical_count = sum(1 for r in dados if r["Classificação"] == "Crítica")
-    sem_dados = sum(1 for r in dados if r["Status"] not in ["OK", "Divergente"])
-
-    ws_dash["A1"] = "Dashboard de Auditoria de Benefícios"
-    ws_dash["A1"].font = Font(bold=True, size=14, color="FFFFFF")
-    ws_dash["A1"].fill = dark_fill
-    ws_dash["A1"].alignment = Alignment(horizontal="center")
-    ws_dash.merge_cells("A1:D1")
+    total = len(titular)
+    ok_tit = sum(1 for r in titular if r["Status titular"]=="OK")
+    div_tit = sum(1 for r in titular if r["Status titular"]=="Divergente")
+    ok_dep = sum(1 for r in resumo_dep if r["Status dependentes"]=="OK")
+    div_dep = sum(1 for r in resumo_dep if r["Status dependentes"]=="Divergente")
+    qtd_dep = sum(r["Qtd dependentes"] for r in resumo_dep)
+    dif_tit = sum(abs(r["Diferença titular"] or 0) for r in titular)
+    dif_dep = sum(abs(r["Diferença dependentes"] or 0) for r in resumo_dep if r["Diferença dependentes"] is not None)
 
     kpis = [
-        ("Total de colaboradores", total),
-        ("Colaboradores OK", ok_count),
-        ("Colaboradores divergentes", div_count),
-        ("% de divergência", div_count / total if total else 0),
-        ("Valor total das diferenças", sum_diff_abs),
-        ("Ticket médio da divergência", ticket_medio),
+        ("Total colaboradores", total, blue), ("Titulares OK", ok_tit, green),
+        ("Titulares divergentes", div_tit, red), ("Dependentes cadastrados", qtd_dep, blue),
+        ("Dependentes OK", ok_dep, green), ("Dependentes divergentes", div_dep, red),
+        ("Diferença total titular", dif_tit, yellow), ("Diferença total dependentes", dif_dep, yellow),
     ]
-    positions = [("A3", "B3"), ("C3", "D3"), ("A6", "B6"), ("C6", "D6"), ("A9", "B9"), ("C9", "D9")]
-    fills = [blue_fill, green_fill, red_fill, yellow_fill, blue_fill, green_fill]
+    positions = ["A3","C3","A6","C6","A9","C9","A12","C12"]
+    for (label, val, fill), pos in zip(kpis, positions):
+        ws[pos] = label
+        ws[pos].font = bold
+        ws[pos].fill = fill
+        value_cell = ws.cell(row=ws[pos].row, column=ws[pos].column+1)
+        value_cell.value = val
+        value_cell.fill = fill
+        if isinstance(val, float):
+            value_cell.number_format = '#,##0.00'
 
-    for (label, value), (a, b), fill in zip(kpis, positions, fills):
-        ws_dash[a] = label
-        ws_dash[a].font = bold_font
-        ws_dash[a].fill = fill
-        ws_dash[a].alignment = Alignment(horizontal="center")
-        ws_dash[b] = value
-        ws_dash[b].fill = fill
-        ws_dash[b].alignment = Alignment(horizontal="center")
+    ws["F2"], ws["G2"] = "Status Titular", "Quantidade"
+    ws["F3"], ws["G3"] = "OK", ok_tit
+    ws["F4"], ws["G4"] = "Divergente", div_tit
+    ws["F5"], ws["G5"] = "Sem titular", total-ok_tit-div_tit
+    ws["J2"], ws["K2"] = "Status Dependentes", "Quantidade"
+    ws["J3"], ws["K3"] = "OK", ok_dep
+    ws["J4"], ws["K4"] = "Divergente", div_dep
 
-    ws_dash["F2"] = "Distribuição por classificação"
-    ws_dash["F3"] = "Leve"; ws_dash["G3"] = light_count
-    ws_dash["F4"] = "Moderada"; ws_dash["G4"] = moderate_count
-    ws_dash["F5"] = "Crítica"; ws_dash["G5"] = critical_count
-
-    ws_dash["F8"] = "Status"; ws_dash["G8"] = "Quantidade"
-    ws_dash["F9"] = "OK"; ws_dash["G9"] = ok_count
-    ws_dash["F10"] = "Divergente"; ws_dash["G10"] = div_count
-    ws_dash["F11"] = "Sem dados"; ws_dash["G11"] = sem_dados
+    for cell in ["F2","G2","J2","K2"]:
+        ws[cell].fill = PatternFill("solid", fgColor=teal)
+        ws[cell].font = white_font
 
     bar = BarChart()
-    bar.title = "Colaboradores por status"
-    data = Reference(ws_dash, min_col=7, min_row=8, max_row=11)
-    cats = Reference(ws_dash, min_col=6, min_row=9, max_row=11)
+    bar.title = "Status Titular"
+    data = Reference(ws, min_col=7, min_row=2, max_row=5)
+    cats = Reference(ws, min_col=6, min_row=3, max_row=5)
     bar.add_data(data, titles_from_data=True)
     bar.set_categories(cats)
-    ws_dash.add_chart(bar, "A13")
+    ws.add_chart(bar, "A16")
 
     pie = PieChart()
-    pie.title = "Classificação das divergências"
-    data2 = Reference(ws_dash, min_col=7, min_row=3, max_row=5)
-    cats2 = Reference(ws_dash, min_col=6, min_row=3, max_row=5)
-    pie.add_data(data2, titles_from_data=False)
+    pie.title = "Status Dependentes"
+    data2 = Reference(ws, min_col=11, min_row=2, max_row=4)
+    cats2 = Reference(ws, min_col=10, min_row=3, max_row=4)
+    pie.add_data(data2, titles_from_data=True)
     pie.set_categories(cats2)
-    ws_dash.add_chart(pie, "N13")
+    ws.add_chart(pie, "J16")
+
+    for col in ["A","B","C","D","F","G","J","K"]:
+        ws.column_dimensions[col].width = 24
 
     output = io.BytesIO()
     wb.save(output)
@@ -230,47 +273,49 @@ def gerar_excel_nivel2(dados):
     return output.getvalue()
 
 st.title("📊 Auditoria de Benefícios Online")
-st.caption("Versão estável para publicação no Streamlit Cloud.")
+st.caption("Versão avançada: titular + odonto mês subsequente + dependentes.")
 
 with st.sidebar:
-    st.header("Regras da análise")
-    st.write("A comparação considera apenas:")
-    st.write("- Assistência médica SulAmérica T")
-    st.write("- Copartic SulAmérica")
-    st.write("- Assist odonto SulAmérica T")
-    st.write("- Linha Titular")
+    st.header("Regras atuais")
+    st.write("Titular: Médica T + Copartic + Odonto T mês subseq. + Odonto T vs Titular.")
+    st.write("Dependentes: Médica D + Odonto D mês subseq. + Odonto D vs soma das linhas de dependentes.")
 
 arquivo = st.file_uploader("Selecione o PDF", type=["pdf"])
 
 if arquivo is not None:
     if st.button("Processar arquivo", type="primary", use_container_width=True):
         with st.spinner("Processando arquivo..."):
-            dados = extrair_dados_pdf(arquivo.read())
-            df = pd.DataFrame(dados)
-            st.session_state["dados"] = dados
-            st.session_state["df"] = df
+            titular, dependentes, resumo = extrair_dados_pdf(arquivo.read())
+            st.session_state["titular"] = titular
+            st.session_state["dependentes"] = dependentes
+            st.session_state["resumo"] = resumo
+            st.session_state["df_titular"] = pd.DataFrame(titular)
+            st.session_state["df_dependentes"] = pd.DataFrame(dependentes)
 
-if "df" in st.session_state and "dados" in st.session_state:
-    df = st.session_state["df"]
-    dados = st.session_state["dados"]
+if "titular" in st.session_state:
+    df_t = st.session_state["df_titular"]
+    df_d = st.session_state["df_dependentes"]
 
-    total = len(df)
-    divergentes = int((df["Status"] == "Divergente").sum()) if "Status" in df.columns else 0
-    ok = int((df["Status"] == "OK").sum()) if "Status" in df.columns else 0
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Colaboradores", len(df_t))
+    c2.metric("Titulares OK", int((df_t["Status titular"]=="OK").sum()))
+    c3.metric("Titulares divergentes", int((df_t["Status titular"]=="Divergente").sum()))
+    c4.metric("Dependentes", len(df_d))
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Total", total)
-    c2.metric("OK", ok)
-    c3.metric("Divergentes", divergentes)
+    st.subheader("Prévia - Titular")
+    st.dataframe(df_t.head(50), use_container_width=True, hide_index=True)
 
-    st.subheader("Prévia da análise")
-    st.dataframe(df.head(50), use_container_width=True, hide_index=True)
+    st.subheader("Prévia - Dependentes")
+    if not df_d.empty:
+        st.dataframe(df_d.head(50), use_container_width=True, hide_index=True)
+    else:
+        st.info("Nenhum dependente identificado.")
 
-    excel_bytes = gerar_excel_nivel2(dados)
+    excel = gerar_excel(st.session_state["titular"], st.session_state["dependentes"], st.session_state["resumo"])
     st.download_button(
-        "Baixar relatório Excel",
-        data=excel_bytes,
-        file_name="auditoria_beneficios.xlsx",
+        "Baixar relatório Excel avançado",
+        data=excel,
+        file_name=f"auditoria_beneficios_avancada_{Path(arquivo.name).stem}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         use_container_width=True,
     )
